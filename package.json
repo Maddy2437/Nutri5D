@@ -2,7 +2,7 @@
   "name": "nutri5d",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": "^22.12.0 || >=24.0.0" },
+  "engines": { "node": "^22.13.0 || >=24.0.0" },
   "workspaces": ["backend", "frontend"],
   "scripts": {
     "dev": "concurrently -k -n api,web \"npm run dev -w backend\" \"npm run dev -w frontend\"",

@@ -6,6 +6,7 @@ import { auth, requireUser } from './auth.js'
 import { billing } from './billing.js'
 import { db } from './db.js'
 import { ApiError, handleError } from './errors.js'
+import { history } from './history.js'
 import { inventory } from './inventory.js'
 
 export function createApp(frontendPath?: string) {
@@ -30,7 +31,7 @@ export function createApp(frontendPath?: string) {
     res.json({ status: 'ok' })
   })
   app.use('/api/auth', auth)
-  app.use('/api', requireUser, inventory, billing)
+  app.use('/api', requireUser, inventory, billing, history)
   app.use('/api', () => { throw new ApiError(404, 'NOT_FOUND', 'This API route does not exist.') })
 
   if (frontendPath) {

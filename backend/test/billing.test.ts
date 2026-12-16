@@ -301,4 +301,100 @@ describe('checkout against PostgreSQL', () => {
     expect(snapshot).toMatchObject({ productName: item.name, sku: item.sku })
     expect([snapshot.unitPrice, snapshot.unitCost, snapshot.mrp].map(value => value.toFixed(2))).toEqual(['110.00', '65.15', '150.00'])
   })
+  it('searches and updates customer profiles while retaining saved invoice snapshots', async () => {
+    const item = await product()
+    const original = newSale(item.id)
+    const { phone } = original.customer as { phone: string }
+    const receipt = await pay(original).expect(201)
+    const result = await lookup(phone).expect(200)
+    const id = result.body.customer.id
+    await pay(newSale(item.id, { customer: { kind: 'existing', id } })).expect(201)
+    const profile = await staff.get(`/api/customers/${id}`).expect(200)
+    expect(profile.body).toMatchObject({ phone, purchaseCount: 2, totalSpent: '200.20', averageOrder: '100.10' })
+    expect(profile.body.firstPurchase).toBeTruthy()
+    expect(profile.body.lastPurchase).toBeTruthy()
+    const history = await staff.get(`/api/customers/${id}/invoices`).query({ limit: 1, page: 2 }).expect(200)
+    expect(history.body).toMatchObject({ total: 2, items: [{ id: receipt.body.id }] })
+    for (const search of ['test custo', phone.slice(-6)]) {
+      const directory = await staff.get('/api/customers').query({ search, sort: 'spending', limit: 100 }).expect(200)
+      expect(directory.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id, purchaseCount: 2 })]))
+      expect(directory.body.items.find((row: { id: string }) => row.id === id)).not.toHaveProperty('address')
+    }
+    const another = newSale(item.id)
+    const otherPhone = (another.customer as { phone: string }).phone
+    await pay(another).expect(201)
+    const path = `/api/customers/${id}`
+    const edit = { name: 'Renamed Customer', phone: phone.slice(3), email: null, address: 'New address' }
+    await staff.put(path).set(...mutate).send(edit).expect(403)
+    await admin.put(path).set(...mutate).send({ ...edit, phone: otherPhone.slice(3) }).expect(409)
+    await admin.put(path).set(...mutate).send({ ...edit, email: 'invalid' }).expect(400)
+    const changed = await admin.put(path).set(...mutate).send(edit).expect(200)
+    expect(changed.body).toMatchObject({ name: edit.name, phone, email: null })
+    const saved = await staff.get(`/api/sales/${receipt.body.id}`).expect(200)
+    expect(saved.body).toEqual(receipt.body)
+  })
+
+  it('filters historical invoices by snapshots, dates, method, status and page', async () => {
+    const item = await product()
+    const original = newSale(item.id)
+    const { phone } = original.customer as { phone: string }
+    const first = await pay({
+      ...original, customer: { kind: 'new', name: 'Unique History Name', phone },
+      payments: [{ method: 'CARD', amount: '100.10' }],
+    }).expect(201)
+    const customer = (await lookup(phone)).body.customer
+    const second = await pay(newSale(item.id, {
+      customer: { kind: 'existing', id: customer.id }, items: [{ productId: item.id, quantity: 2 }],
+      expectedTotal: '200.20', payments: [{ method: 'CARD', amount: '100.00' }, { method: 'UPI', amount: '100.20' }],
+    })).expect(201)
+    await db.invoice.update({ where: { id: first.body.id }, data: { createdAt: new Date('2025-04-14T18:30:00Z') } })
+    await db.invoice.update({ where: { id: second.body.id }, data: { createdAt: new Date('2025-04-15T18:29:59Z') } })
+    for (const search of [first.body.number, 'unique history', phone.slice(-6)]) {
+      const results = await staff.get('/api/sales').query({ search }).expect(200)
+      expect(results.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: first.body.id })]))
+    }
+    const sameDay = { search: 'unique history', start: '2025-04-15', end: '2025-04-15', status: 'PAID' }
+    const list = await staff.get('/api/sales').query({ ...sameDay, method: 'CARD', sort: 'amount-high', limit: 1, page: 2 }).expect(200)
+    expect(list.body).toMatchObject({ total: 2, items: [{ id: first.body.id }] })
+    const upi = await staff.get('/api/sales').query({ ...sameDay, method: 'UPI' }).expect(200)
+    expect(upi.body).toMatchObject({ total: 1, items: [{ id: second.body.id }] })
+    await staff.get('/api/sales').query({ start: '2025-04-20', end: '2025-04-15' }).expect(400)
+    const dayAfter = await staff.get('/api/sales').query({ ...sameDay, start: '2025-04-16', end: '2025-04-16' }).expect(200)
+    expect(dayAfter.body.total).toBe(0)
+  })
+
+  it('authenticates PDF downloads and renders multi-page financial snapshots', async () => {
+    const lines = await Promise.all(Array.from({ length: 36 }, (_, index) =>
+      product({ name: `Original PDF Item ${index + 1}`, sellingPrice: '10.00' })))
+    const input = newSale(lines[0].id, {
+      items: lines.map(item => ({ productId: item.id, quantity: 1 })),
+      expectedTotal: '360.00', payments: [{ method: 'BANK_TRANSFER', amount: '360.00', reference: 'PDF-REFERENCE' }],
+    })
+    const { phone } = input.customer as { phone: string }
+    input.customer = { kind: 'new', name: 'Original PDF Customer सीमा', phone, address: 'Original PDF Address' }
+    const { body: invoice } = await pay(input).expect(201)
+    await db.customer.update({ where: { phone }, data: { name: 'Current Customer Name', address: 'Current address' } })
+    await db.product.updateMany({ where: { id: { in: lines.map(line => line.id) } }, data: { name: 'Current Product Name', sellingPrice: '999.00' } })
+    await request(createApp()).get('/api/customers').expect(401)
+    await request(createApp()).get(`/api/customers/${(await lookup(phone)).body.customer.id}/invoices`).expect(401)
+    await request(createApp()).get(`/api/sales/${invoice.id}/pdf`).expect(401)
+    const pdf = await staff.get(`/api/sales/${invoice.id}/pdf`).expect(200).expect('Content-Type', /application\/pdf/)
+    expect(pdf.headers['content-disposition']).toContain(`${invoice.number}.pdf`)
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = getDocument({ data: new Uint8Array(pdf.body) })
+    try {
+      const document = await task.promise
+      expect(document.numPages).toBeGreaterThan(1)
+      const pages = []
+      for (let page = 1; page <= document.numPages; page++) {
+        const content = await (await document.getPage(page)).getTextContent()
+        pages.push(content.items.map(item => 'str' in item ? item.str : '').join(' '))
+      }
+      const contents = pages.join(' ').replace(/\s+/g, ' ')
+      for (const value of [invoice.number, 'Original PDF Customer', 'सीमा', 'Original PDF Address', 'Original PDF Item 36',
+        'Amount paid', '360.00', '10.00', 'PDF-REFERENCE']) expect(contents).toContain(value)
+      expect(contents).not.toMatch(/Current (?:Customer|Product) Name/)
+    } finally { await task.destroy() }
+  })
+
 })

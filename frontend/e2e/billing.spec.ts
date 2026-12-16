@@ -81,10 +81,10 @@ test('cashier searches, adds items, adjusts quantities, discounts, records a spl
   await expect(invoice).toContainText(`+91${phone}`)
   await expect(invoice).toContainText('₹220.50')
   await expect(invoice).toContainText('UPI-BROWSER-TEST')
-  await expect(page.getByRole('button', { name: 'Print / Save PDF' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Print', exact: true })).toBeVisible()
   await page.emulateMedia({ media: 'print' })
   await expect(invoice).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Print / Save PDF' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Print', exact: true })).toBeHidden()
   await page.emulateMedia({ media: 'screen' })
 
   await page.getByRole('link', { name: 'Sales History', exact: true }).last().click()

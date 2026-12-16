@@ -215,6 +215,7 @@ model Invoice {
   payments         Payment[]
 
   @@index([createdAt, id])
+  @@index([grandTotal, id])
   @@index([customerId, createdAt])
   @@index([sellerId])
 }
@@ -262,4 +263,5 @@ model Payment {
   paidAt    DateTime      @default(now())
 
   @@unique([invoiceId, position])
+  @@index([method, invoiceId])
 }

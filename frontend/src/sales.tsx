@@ -1,42 +1,77 @@
 import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Plus, Printer } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Download, Plus, Printer } from 'lucide-react'
+import { paymentMethods } from '../../backend/src/billing-schema'
 import { decimal, paise } from '../../backend/src/billing-calculation'
 import { dateLabel, money, units, useResource, type Page } from './api'
 import { paymentLabels, paymentStatusLabels, taxLabels, type Invoice, type Sale } from './billing-api'
 import { EmptyState, ErrorMessage, Loading, Pagination } from './ui'
 
-export function SalesHistory() {
+const defaultFilters = { search: '', start: '', end: '', method: '', status: '', sort: 'newest' }
+
+export function SalesHistory({ invoices = false }: { invoices?: boolean }) {
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
-  const { data, error } = useResource<Page<Sale>>(`/sales?page=${page}&limit=15`, revision)
+  const [draft, setDraft] = useState(defaultFilters)
+  const [filters, setFilters] = useState(defaultFilters)
+  const params = new URLSearchParams({ page: String(page), limit: '15' })
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+  const { data, error } = useResource<Page<Sale>>(`/sales?${params}`, revision)
+  const update = (key: keyof typeof draft, value: string) => setDraft(previous => ({ ...previous, [key]: value }))
 
   return <div className="page-content">
-    <header className="page-heading"><div><h1>Sales History</h1><p>Completed sales and recorded payments.</p></div>
+    <header className="page-heading"><div><h1>{invoices ? 'Invoices' : 'Sales History'}</h1><p>Completed sales and recorded payments.</p></div>
       <Link className="button primary" to="/billing"><Plus size={17} />New bill</Link>
     </header>
     <section className="panel" aria-label="Completed sales">
+      <form className="panel-body history-filters" onSubmit={event => {
+        event.preventDefault(); setFilters(draft); setPage(1)
+      }}>
+        <label className="field">Invoice search<input type="search" maxLength={120} placeholder="Invoice, customer or mobile" value={draft.search} onChange={event => update('search', event.target.value)} /></label>
+        <label className="field">Start date<input type="date" value={draft.start} onChange={event => update('start', event.target.value)} /></label>
+        <label className="field">End date<input type="date" value={draft.end} onChange={event => update('end', event.target.value)} /></label>
+        <label className="field">Payment method<select value={draft.method} onChange={event => update('method', event.target.value)}>
+          <option value="">Any method</option>{paymentMethods.map(method => <option key={method} value={method}>{paymentLabels[method]}</option>)}
+        </select></label>
+        <label className="field">Payment status<select value={draft.status} onChange={event => update('status', event.target.value)}>
+          <option value="">Any status</option>{Object.entries(paymentStatusLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+        </select></label>
+        <label className="field">Sort invoices<select value={draft.sort} onChange={event => update('sort', event.target.value)}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+          <option value="amount-high">Highest amount</option><option value="amount-low">Lowest amount</option>
+        </select></label>
+        <div className="page-actions"><button type="submit" className="button primary">Apply filters</button>
+          <button type="button" className="button secondary" onClick={() => {
+            setFilters(defaultFilters); setDraft(defaultFilters); setPage(1)
+          }}>Reset filters</button></div>
+      </form>
       {error && <div className="panel-body"><ErrorMessage>{error}</ErrorMessage>
         <button type="button" className="button secondary" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}
       {!data && !error && <Loading />}
-      {data?.total === 0 && <EmptyState title="No sales yet" detail="Completed invoices will appear here." />}
+      {data?.total === 0 && <EmptyState title="No matching invoices" detail="Completed invoices appear here when they match the filters." />}
       {!!data?.items.length && <>
+        <SaleTable sales={data.items} />
+        <Pagination {...data} onPage={setPage} />
+      </>}
+    </section>
+  </div>
+}
+
+export function SaleTable({ sales, showCustomer = true }: { sales: Sale[]; showCustomer?: boolean }) {
+  return (
         <div className="table-scroll"><table className="sales-table">
-          <thead><tr><th scope="col">Invoice</th><th scope="col">Customer</th><th scope="col">Date and time</th>
+          <thead><tr><th scope="col">Invoice</th>{showCustomer && <th scope="col">Customer</th>}<th scope="col">Date and time</th>
             <th scope="col" className="numeric">Total</th><th scope="col">Payment methods</th><th scope="col">Status</th></tr></thead>
-          <tbody>{data.items.map(sale => <tr key={sale.id}>
+          <tbody>{sales.map(sale => <tr key={sale.id}>
             <th scope="row"><Link className="invoice-link" to={`/sales/${sale.id}`}>{sale.number}</Link></th>
-            <td>{sale.customerName ?? 'Guest'}{sale.customerPhone && <small>{sale.customerPhone}</small>}</td>
+            {showCustomer && <td>{sale.customerName ?? 'Guest'}{sale.customerPhone && <small>{sale.customerPhone}</small>}</td>}
             <td>{dateLabel(sale.createdAt, true, sale.businessTimeZone)}</td>
             <td className="numeric emphasized">{money(sale.grandTotal)}</td>
             <td>{[...new Set(sale.payments.map(payment => paymentLabels[payment.method]))].join(', ') || 'No payment due'}</td>
             <td>{paymentStatusLabels[sale.paymentStatus]}</td>
           </tr>)}</tbody>
         </table></div>
-        <Pagination {...data} onPage={setPage} />
-      </>}
-    </section>
-  </div>
+  )
 }
 
 export function InvoiceView() {
@@ -49,7 +84,10 @@ export function InvoiceView() {
     <div className="invoice-controls screen-only">
       <Link className="back-link" to="/sales"><ArrowLeft size={17} />Sales History</Link>
       <div className="page-actions">
-        {data && <button type="button" className="button secondary" onClick={() => window.print()}><Printer size={17} />Print / Save PDF</button>}
+        {data && <>
+          <a className="button primary" href={`/api/sales/${data.id}/pdf`} download><Download size={17} />Download PDF</a>
+          <button type="button" className="button secondary" onClick={() => window.print()}><Printer size={17} />Print</button>
+        </>}
         <Link className="button primary" to="/billing">New bill<ArrowRight size={17} /></Link>
       </div>
     </div>

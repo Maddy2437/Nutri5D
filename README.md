@@ -1,6 +1,6 @@
 # Nutri5D
 
-Nutri5D is a retail management workspace with a PostgreSQL inventory catalog, stock movement history, and an inventory dashboard. Day 2 adds a point of sale, phone-based customer lookup, payment recording, and saved invoices.
+Nutri5D is a retail management workspace with a PostgreSQL inventory catalog, stock movement history, and an inventory dashboard. Day 2 adds a point of sale, phone-based customer lookup, payment recording, and saved invoices. Day 3 adds customer profiles, purchase history, invoice search, and downloadable A4 PDFs.
 
 ## Stack and structure
 
@@ -17,7 +17,7 @@ npm workspaces manage both packages. Vite proxies the API during development. Th
 
 ## Run locally
 
-Install Node.js 22.12+ on the 22.x line or Node.js 24+, npm, and PostgreSQL. Local verification uses PostgreSQL 18.3. Use your own database credentials. For a disposable local PostgreSQL instance, one option is:
+Install Node.js 22.13+ on the 22.x line or Node.js 24+, npm, and PostgreSQL. Local verification uses PostgreSQL 18.3. Use your own database credentials. For a disposable local PostgreSQL instance, one option is:
 
 ```sh
 docker run --name nutri5d-postgres -e POSTGRES_USER=nutri5d \
@@ -77,7 +77,7 @@ To run a built application locally, run `npm run build`, then `npm start`, and o
 1. Open **New Billing** and find the customer by mobile number. Select the saved profile or enter a name and contact details to create the customer at checkout. Indian mobile numbers are normalized to `+91` and a 10-digit local number. A guest bill is available when enabled in **Settings**.
 2. Search by name or SKU, optionally filter by category, and add items. The cart starts at the current selling price and enforces stock limits. Staff can apply discounts when enabled. An administrator can override the selling price only when explicitly enabled.
 3. Review discounts, tax and the final total. Record one or more received payments by cash, card, UPI, bank transfer, or other method. A reference is optional. Nutri5D records payment method and amount. Funds are collected or verified outside the application.
-4. Select **Complete sale**. PostgreSQL stores the invoice, payment rows and stock movements in a single transaction. Open the invoice from **Sales History** or from its linked stock movement. **Print / Save PDF** uses the browser's print dialog.
+4. Select **Complete sale**. PostgreSQL stores the invoice, payment rows and stock movements in a single transaction. Open the invoice from **Sales History** or from its linked stock movement. **Download PDF** generates an A4 document from the saved invoice. **Print** opens the browser print dialog.
 5. If the checkout response is interrupted, use **Retry checkout** in the same tab. The pending request is retained in browser session storage until a confirmed result. The backend uses its unique request key to return the same completed invoice without applying another payment or stock deduction.
 
 Checkout locks product rows in a consistent order, calculates totals from current selling prices and GST, checks the expected total and payment sum, and allocates the invoice number in PostgreSQL. The sequence uses the year in the business time zone. Invoices retain the original product, price, cost, customer and business snapshots if the catalog or profile changes later.
@@ -87,7 +87,14 @@ Checkout locks product rows in a consistent order, calculates totals from curren
 - GST defaults to off. An administrator chooses the default treatment and inclusive or exclusive pricing under **Settings**. With GST enabled, cashiers choose CGST + SGST or IGST for the sale. Each product's configured GST rate is used.
 - Multiply unit price by whole-unit quantity, apply each item discount, then allocate the cart discount proportionally to the remaining line values. Both discount levels support percentage and fixed amounts. The allocation distributes every paisa before calculating tax.
 - The shared calculation uses integer paise, and PostgreSQL stores money in exact numeric columns. Tax is rounded half up per line. In split GST, an odd paisa goes to CGST so both components sum to the calculated tax. Optional whole-rupee rounding is shown separately. A zero-payable invoice uses zero payment rows.
-- A sale is finalized only when payment rows sum to the grand total and every recorded amount is positive. Day 2 handles fully paid sales. Returns, outstanding balances, advanced invoice search, and generated PDFs are outside this release.
+- A sale is finalized only when payment rows sum to the grand total and every recorded amount is positive. Day 2 handles fully paid sales. Returns and outstanding balances are outside this release.
+
+## Customers and invoices
+
+- **Customers** searches by partial name or mobile on the server. Sort by name, total spending, purchase count, or last purchase. Profiles show live invoice aggregates, paginated purchase history, and call and copy actions. Administrators can confirm profile edits. Staff can read profiles and their purchase history.
+- **Invoices** and **Sales History** share one list and detail workflow. Search the saved invoice number, customer name, or mobile. Date bounds include both selected days in the business time zone. Payment method matches any payment in a split. Dates, payment status, payment method, and search can be combined.
+- The details page and PDF read invoice snapshots. Editing a current customer profile or inventory product leaves the saved invoice values intact. The PDF uses embedded Noto Latin and Devanagari fonts, selectable text, repeated item headers, and page numbering. Additional writing systems require font coverage.
+- Migration `20261216020000_history_search` adds search and sort indexes without changing existing records. PostgreSQL must make the `pg_trgm` extension available to the migration role. If the deployment provider manages extensions separately, enable `pg_trgm` in the Nutri5D database before running `npm run db:deploy`.
 
 ## REST API
 
@@ -109,7 +116,11 @@ All endpoints are under `/api`. Inventory and sales reads, customer lookup, and 
 | GET / PUT | `/billing/settings` | Read or update business and checkout policy |
 | POST | `/billing/customers/lookup` | Look up an existing profile with a mobile number |
 | POST | `/billing/checkout` | Complete one paid sale or replay a previously completed request |
-| GET | `/sales`, `/sales/:id` | Page through completed sales and open a saved invoice |
+| GET | `/customers` | Paginated directory with search, sorting, and spending totals |
+| GET / PUT | `/customers/:id` | Read profile statistics or confirm an admin profile edit |
+| GET | `/customers/:id/invoices` | Paginated purchase history |
+| GET | `/sales`, `/sales/:id` | Search and filter completed invoices or read saved details |
+| GET | `/sales/:id/pdf` | Download the authenticated A4 invoice PDF |
 
 Product list parameters are `search` (name or SKU), `categoryId`, `status` (`all`, `in-stock`, `low-stock`, `out-of-stock`, or `archived`), `sort` (`name`, `newest`, `price-asc`, `price-desc`, `quantity-asc`, or `quantity-desc`), `page`, and `limit`. Updates send the editable product fields via PUT. The API prevents stock mutations through PUT. Checkout requires a UUID v4 `requestKey`, customer selection or profile, line quantities and discounts, tax treatment, an expected total, and payments. It returns `201` for a new sale and `200` for a matching replay. It rejects reusing a committed key for a different sale with `409`.
 

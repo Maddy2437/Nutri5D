@@ -100,3 +100,22 @@
 }
 
 .pos-quantity input[aria-invalid="true"] { border-color: var(--danger); }
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding: 15px 16px;
+}
+.history-filters .field { flex: 1 1 125px; }
+.history-filters .field:first-child { flex-basis: 185px; }
+.customer-contact {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 12px;
+  padding: 0 16px 18px;
+  overflow-wrap: anywhere;
+}
+.customer-contact dt { color: var(--muted); }
+.customer-contact dd { margin: 2px 0 0; }

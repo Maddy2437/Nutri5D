@@ -35,7 +35,8 @@ export const handleError: ErrorRequestHandler = (error, _req, res, next) => {
     if (error.code === 'P2002') {
       const [code, message] = target.includes('sku')
         ? ['DUPLICATE_SKU', 'A product already uses this SKU.']
-        : ['DUPLICATE_CATEGORY', 'A category already uses this name.']
+        : target.includes('phone') ? ['DUPLICATE_PHONE', 'A customer already uses this mobile number.']
+          : ['DUPLICATE_CATEGORY', 'A category already uses this name.']
       res.status(409).json({ error: { code, message } })
       return
     }
