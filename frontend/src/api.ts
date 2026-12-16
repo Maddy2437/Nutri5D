@@ -38,7 +38,8 @@ export interface Product {
 
 export interface Movement {
   id: string
-  type: 'INITIAL' | 'ADJUSTMENT'
+  type: 'INITIAL' | 'ADJUSTMENT' | 'SALE'
+  invoiceItem: { invoice: { id: string; number: string } } | null
   previousQuantity: number
   quantityChange: number
   newQuantity: number
@@ -109,12 +110,13 @@ export function units(value: string | number) {
 }
 
 export function money(value: string) {
-  const [whole, decimal = ''] = value.split('.')
-  return `₹${units(whole)}.${decimal.padEnd(2, '0')}`
+  const negative = value.startsWith('-')
+  const [whole, decimal = ''] = (negative ? value.slice(1) : value).split('.')
+  return `${negative ? '−' : ''}₹${units(whole)}.${decimal.padEnd(2, '0')}`
 }
 
-export function dateLabel(value: string, includeTime = false) {
+export function dateLabel(value: string, includeTime = false, timeZone = 'Asia/Kolkata') {
   return new Intl.DateTimeFormat('en-IN', {
-    dateStyle: 'medium', ...(includeTime && { timeStyle: 'short' }), timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium', ...(includeTime && { timeStyle: 'short' }), timeZone,
   }).format(new Date(value))
 }

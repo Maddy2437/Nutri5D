@@ -102,7 +102,7 @@ select { appearance: auto; padding-right: 26px; }
 input::placeholder, textarea::placeholder { color: #889b8e; }
 textarea { resize: vertical; }
 
-.table-scroll { overflow-x: auto; }
+.table-scroll { position: relative; overflow-x: auto; }
 table { width: 100%; min-width: 830px; border-collapse: collapse; text-align: left; }
 .category-table { min-width: 540px; }
 th, td { padding: 12px 13px; border-top: 1px solid var(--line); }

@@ -186,7 +186,8 @@ function ProductDetails({ product, canManage, onAction }: {
             <th scope="col" className="numeric">Change</th><th scope="col" className="numeric">After</th>
           </tr></thead><tbody>{movements.data.items.map(item => <tr key={item.id}>
             <td><strong>{dateLabel(item.createdAt, true)}</strong><small>{item.user.name}</small></td>
-            <td>{item.reason}</td><td className="numeric">{units(item.previousQuantity)}</td>
+            <td>{item.invoiceItem ? <Link className="invoice-link" to={`/sales/${item.invoiceItem.invoice.id}`}>{item.invoiceItem.invoice.number}</Link> : item.reason}</td>
+            <td className="numeric">{units(item.previousQuantity)}</td>
             <td className="numeric">{item.quantityChange > 0 ? '+' : ''}{units(item.quantityChange)}</td>
             <td className="numeric">{units(item.newQuantity)}</td>
           </tr>)}</tbody></table></div>

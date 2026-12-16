@@ -67,10 +67,24 @@ test('admin creates a category and product, adjusts stock, edits and archives th
 test('mobile can open navigation and reach the real inventory', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)
+
+  const id = randomUUID().slice(0, 8)
+  const headers = { 'X-Nutri5D-Request': '1' }
+  const category = await page.request.post('/api/categories', { headers, data: { name: `Mobile inventory ${id}` } })
+  expect(category.status()).toBe(201)
+  const { id: categoryId } = await category.json()
+  const sku = `MOBILE-${id}`.toUpperCase()
+  const product = await page.request.post('/api/products', { headers, data: {
+    name: 'Mobile stock fixture', sku, categoryId, purchasePrice: '5.00', sellingPrice: '8.00',
+    mrp: '10.00', gstRate: '0', initialStock: 1, minStock: 1,
+  } })
+  expect(product.status()).toBe(201)
+
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await page.getByRole('dialog').getByRole('link', { name: 'Inventory' }).click()
   await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible()
-  await expect(page.getByRole('searchbox')).toBeVisible()
+  await page.getByRole('searchbox').fill(sku)
+  await expect(page.getByRole('row').filter({ hasText: sku })).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })

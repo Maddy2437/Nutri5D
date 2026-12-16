@@ -43,7 +43,10 @@ function productData({ expiryDate, ...fields }: UpdateProduct) {
   }
 }
 
-const movementUser = { user: { select: { id: true, name: true } } } as const
+const movementDetails = {
+  user: { select: { id: true, name: true } },
+  invoiceItem: { select: { invoice: { select: { id: true, number: true } } } },
+} as const
 
 export const inventory = Router()
 
@@ -144,7 +147,7 @@ inventory.post('/products/:id/adjustments', requireAdmin, async (req, res) => {
         productId: id, userId, type: 'ADJUSTMENT', previousQuantity: current.currentStock,
         quantityChange: change, newQuantity, reason,
       },
-      include: movementUser,
+      include: movementDetails,
     })
     return { product: productResponse(product), movement }
   })
@@ -158,7 +161,7 @@ inventory.get('/products/:id/movements', async (req, res) => {
     db.product.findUniqueOrThrow({ where: { id: productId }, select: { id: true } }),
     db.inventoryMovement.findMany({
       where: { productId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      skip: (page - 1) * limit, take: limit, include: movementUser,
+      skip: (page - 1) * limit, take: limit, include: movementDetails,
     }),
     db.inventoryMovement.count({ where: { productId } }),
   ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })

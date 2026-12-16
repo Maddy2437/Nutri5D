@@ -15,6 +15,7 @@ enum Role {
 enum MovementType {
   INITIAL
   ADJUSTMENT
+  SALE
 }
 
 model User {
@@ -27,6 +28,7 @@ model User {
   updatedAt    DateTime            @updatedAt
   movements    InventoryMovement[]
   sessions     Session[]
+  invoices     Invoice[]
 }
 
 model Session {
@@ -85,6 +87,7 @@ model Product {
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
   movements     InventoryMovement[]
+  invoiceItems  InvoiceItem[]
 
   @@index([categoryId, archivedAt])
   @@index([supplierId])
@@ -105,6 +108,8 @@ model InventoryMovement {
   quantityChange   Int
   newQuantity      Int
   reason           String
+  invoiceItemId    String?      @unique
+  invoiceItem      InvoiceItem? @relation(fields: [invoiceItemId], references: [id], onDelete: Restrict)
   createdAt        DateTime     @default(now())
 
   @@index([productId, createdAt])
@@ -112,10 +117,149 @@ model InventoryMovement {
 }
 
 model BusinessSettings {
-  id        Int      @id @default(1)
-  name      String   @default("Nutri5D")
-  currency  String   @default("INR") @db.Char(3)
-  timeZone  String   @default("Asia/Kolkata")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                  Int          @id @default(1)
+  name                String       @default("Nutri5D")
+  currency            String       @default("INR") @db.Char(3)
+  timeZone            String       @default("Asia/Kolkata")
+  address             String?
+  phone               String?
+  gstin               String?
+  taxTreatment        TaxTreatment @default(NONE)
+  pricingMode         PricingMode  @default(EXCLUSIVE)
+  roundToRupee        Boolean      @default(false)
+  allowGuest          Boolean      @default(false)
+  allowDiscounts      Boolean      @default(true)
+  allowPriceOverrides Boolean      @default(false)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+}
+
+enum TaxTreatment {
+  NONE
+  CGST_SGST
+  IGST
+}
+
+enum PricingMode {
+  EXCLUSIVE
+  INCLUSIVE
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+}
+
+model Customer {
+  id        String    @id @default(cuid())
+  phone     String    @unique
+  name      String
+  email     String?
+  address   String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  invoices  Invoice[]
+
+  @@index([name])
+}
+
+model InvoiceSequence {
+  year       Int @id
+  lastNumber Int
+}
+
+model Invoice {
+  id               String        @id @default(cuid())
+  number           String        @unique
+  requestKey       String        @unique @db.Uuid
+  requestHash      String        @db.Char(64)
+  customerId       String?
+  customer         Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  sellerId         String
+  seller           User          @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  customerName     String?
+  customerPhone    String?
+  customerEmail    String?
+  customerAddress  String?
+  businessName     String
+  businessAddress  String?
+  businessPhone    String?
+  businessGstin    String?
+  businessTimeZone String
+  currency         String        @db.Char(3)
+  taxTreatment     TaxTreatment
+  pricingMode      PricingMode
+  subtotal         Decimal       @db.Decimal(26, 2)
+  itemDiscount     Decimal       @db.Decimal(26, 2)
+  cartDiscount     Decimal       @db.Decimal(26, 2)
+  taxableAmount    Decimal       @db.Decimal(26, 2)
+  taxAmount        Decimal       @db.Decimal(26, 2)
+  cgst             Decimal       @db.Decimal(26, 2)
+  sgst             Decimal       @db.Decimal(26, 2)
+  igst             Decimal       @db.Decimal(26, 2)
+  rounding         Decimal       @db.Decimal(26, 2)
+  grandTotal       Decimal       @db.Decimal(26, 2)
+  amountPaid       Decimal       @db.Decimal(26, 2)
+  paymentStatus    PaymentStatus
+  createdAt        DateTime      @default(now())
+  items            InvoiceItem[]
+  payments         Payment[]
+
+  @@index([createdAt, id])
+  @@index([customerId, createdAt])
+  @@index([sellerId])
+}
+
+model InvoiceItem {
+  id            String             @id @default(cuid())
+  invoiceId     String
+  invoice       Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  productId     String
+  product       Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  position      Int
+  productName   String
+  sku           String
+  quantity      Int
+  unitPrice     Decimal            @db.Decimal(12, 2)
+  catalogPrice  Decimal            @db.Decimal(12, 2)
+  unitCost      Decimal            @db.Decimal(12, 2)
+  mrp           Decimal            @db.Decimal(12, 2)
+  subtotal      Decimal            @db.Decimal(26, 2)
+  itemDiscount  Decimal            @db.Decimal(26, 2)
+  cartDiscount  Decimal            @db.Decimal(26, 2)
+  taxableAmount Decimal            @db.Decimal(26, 2)
+  taxRate       Decimal            @db.Decimal(5, 2)
+  taxAmount     Decimal            @db.Decimal(26, 2)
+  cgst          Decimal            @db.Decimal(26, 2)
+  sgst          Decimal            @db.Decimal(26, 2)
+  igst          Decimal            @db.Decimal(26, 2)
+  lineTotal     Decimal            @db.Decimal(26, 2)
+  movement      InventoryMovement?
+
+  @@unique([invoiceId, position])
+  @@unique([invoiceId, productId])
+  @@index([productId])
+}
+
+model Payment {
+  id        String        @id @default(cuid())
+  invoiceId String
+  invoice   Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  position  Int
+  method    PaymentMethod
+  amount    Decimal       @db.Decimal(26, 2)
+  reference String?
+  status    PaymentStatus @default(PAID)
+  paidAt    DateTime      @default(now())
+
+  @@unique([invoiceId, position])
 }

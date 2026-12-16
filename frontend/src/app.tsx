@@ -5,21 +5,24 @@ import {
   Package, ReceiptText, Settings, ShoppingBag, Users, type LucideIcon,
 } from 'lucide-react'
 import { ApiError, api, dateLabel, units, useResource, type Summary, type User } from './api'
+import { BillingSettingsPage } from './billing-settings'
 import { Categories } from './categories'
+import { Pos } from './pos'
+import { InvoiceView, SalesHistory } from './sales'
 import { Inventory } from './inventory'
 import { Dialog, EmptyState, ErrorMessage, Loading, Metrics, StockBadge } from './ui'
 
 interface Module { title: string; path: string; icon: LucideIcon; caption?: string }
 const modules: Module[] = [
   { title: 'Dashboard', path: '/', icon: LayoutDashboard },
-  { title: 'New Billing', path: '/billing', icon: ReceiptText, caption: 'Point of sale and split payments are planned for Day 2.' },
+  { title: 'New Billing', path: '/billing', icon: ReceiptText },
   { title: 'Inventory', path: '/inventory', icon: Boxes },
   { title: 'Purchases', path: '/purchases', icon: ShoppingBag, caption: 'Supplier management and stock replenishment are planned for Day 4.' },
-  { title: 'Sales History', path: '/sales', icon: History, caption: 'Invoice search and reprinting are planned for Day 3.' },
+  { title: 'Sales History', path: '/sales', icon: History },
   { title: 'Customers', path: '/customers', icon: Users, caption: 'Customer profiles and purchase history are planned for Day 3.' },
-  { title: 'Payments', path: '/payments', icon: CreditCard, caption: 'Payment recording begins with billing on Day 2.' },
+  { title: 'Payments', path: '/payments', icon: CreditCard, caption: 'Record payments during checkout. Open a completed invoice in Sales History to review its payments.' },
   { title: 'Reports', path: '/reports', icon: BarChart3, caption: 'Sales and inventory reports are planned for Day 4.' },
-  { title: 'Settings', path: '/settings', icon: Settings, caption: 'Business settings are configured in the database in this release.' },
+  { title: 'Settings', path: '/settings', icon: Settings },
 ]
 
 function Brand() {
@@ -144,6 +147,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <Route index element={<Dashboard />} />
           <Route path="/inventory/:productId?" element={<Inventory canManage={canManage} />} />
           <Route path="/inventory/categories" element={<Categories canManage={canManage} />} />
+          <Route path="/billing" element={<Pos key={user.id} user={user} />} />
+          <Route path="/sales" element={<SalesHistory />} />
+          <Route path="/sales/:invoiceId" element={<InvoiceView />} />
+          <Route path="/settings" element={<BillingSettingsPage canManage={canManage} />} />
           {modules.filter(module => module.caption).map(module => <Route key={module.path} path={module.path}
             element={<Placeholder title={module.title} caption={module.caption} />} />)}
           <Route path="*" element={<Placeholder title="Page not found" caption="Check the address or open a module from the navigation." />} />
