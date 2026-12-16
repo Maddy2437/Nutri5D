@@ -1,0 +1,121 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  STAFF
+}
+
+enum MovementType {
+  INITIAL
+  ADJUSTMENT
+}
+
+model User {
+  id           String              @id @default(cuid())
+  email        String              @unique
+  name         String
+  passwordHash String
+  role         Role                @default(STAFF)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  movements    InventoryMovement[]
+  sessions     Session[]
+}
+
+model Session {
+  tokenHash String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  name      String
+  nameKey   String    @unique
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  products  Product[]
+}
+
+model Supplier {
+  id        String    @id @default(cuid())
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  products  Product[]
+
+  @@index([name])
+}
+
+model Product {
+  id            String              @id @default(cuid())
+  name          String
+  sku           String              @unique
+  barcode       String?
+  categoryId    String
+  category      Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  brand         String?
+  description   String?
+  purchasePrice Decimal             @db.Decimal(12, 2)
+  sellingPrice  Decimal             @db.Decimal(12, 2)
+  mrp           Decimal             @db.Decimal(12, 2)
+  gstRate       Decimal             @db.Decimal(5, 2)
+  initialStock  Int
+  currentStock  Int
+  minStock      Int
+  supplierId    String?
+  supplier      Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  expiryDate    DateTime?           @db.Date
+  archivedAt    DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  movements     InventoryMovement[]
+
+  @@index([categoryId, archivedAt])
+  @@index([supplierId])
+  @@index([archivedAt, name])
+  @@index([archivedAt, sellingPrice])
+  @@index([archivedAt, currentStock])
+  @@index([archivedAt, createdAt])
+}
+
+model InventoryMovement {
+  id               String       @id @default(cuid())
+  productId        String
+  product          Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  userId           String
+  user             User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  type             MovementType
+  previousQuantity Int
+  quantityChange   Int
+  newQuantity      Int
+  reason           String
+  createdAt        DateTime     @default(now())
+
+  @@index([productId, createdAt])
+  @@index([userId])
+}
+
+model BusinessSettings {
+  id        Int      @id @default(1)
+  name      String   @default("Nutri5D")
+  currency  String   @default("INR") @db.Char(3)
+  timeZone  String   @default("Asia/Kolkata")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
