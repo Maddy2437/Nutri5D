@@ -1,144 +1,143 @@
 # Nutri5D
 
-Nutri5D is a retail management workspace with a PostgreSQL inventory catalog, stock movement history, and an inventory dashboard. Day 2 adds a point of sale, phone-based customer lookup, payment recording, and saved invoices. Day 3 adds customer profiles, purchase history, invoice search, and downloadable A4 PDFs.
+Nutri5D is a private billing, inventory and shop-management web application for one shop, used by an owner (administrator) and authorised staff. It is **not** an accounting package, a GST filing tool or a Tally replacement.
 
-## Stack and structure
+> **Status.** Feature-complete for the scope below. The test results and the items that have **not** been verified (the native Prisma engine, a live deployment and a restore on your own hosting) are listed under [Verification status](#verification-status). Read that section before trusting the system with real money.
 
-| Path | Purpose |
+## Features
+
+| Area | What it does |
 | --- | --- |
-| `frontend/` | React, TypeScript, Vite, Tailwind CSS, React Router, and accessible native forms and dialogs |
-| `backend/src/` | Express API, Prisma client, Zod schemas, database sessions, inventory, and transactional checkout |
-| `backend/prisma/` | PostgreSQL schema, migrations, and seed for administrators, cashiers, and sample data |
-| `backend/test/` | Vitest and Supertest against a dedicated PostgreSQL database |
-| `frontend/test/` | Vitest cart behavior tests |
-| `frontend/e2e/` | Playwright POS and inventory workflows against the built app and a dedicated PostgreSQL database |
+| Accounts | Sign-in only (no public registration). Administrators create, edit, disable and reactivate staff, reset passwords and change their own. Disabling or changing a password signs the person out everywhere. |
+| Inventory | Products, categories, stock adjustments with reasons, full stock-movement history, low-stock and valuation summary, archiving, one optional expiry date per product. |
+| Billing (POS) | Customer lookup by mobile, guest bills (optional), discounts, GST (inclusive/exclusive, CGST+SGST or IGST), split payments, replay-safe checkout, invoice numbers, A4 PDF. |
+| Sales protection | A bill can never exceed MRP including GST. Expired products cannot be sold (sellable through the expiry date, India time). |
+| Customers | Directory, profiles, purchase history, invoice search with date, payment-method and status filters. |
+| Invoice cancellation | Administrator-only, whole invoice, mandatory reason. Stock is restored and refunds are recorded per original payment. The invoice is never deleted. A refund counts as paid out only when an administrator records the payout. |
+| Suppliers and purchases | Supplier create/edit/archive, multi-product purchases with bill number, discounts and tax, stock increase and cost snapshot, supplier payments (partial/full), outstanding dues, administrator-only payment reversal and purchase voiding with reasons. |
+| Daily closing | Daily sales, payment-method, refund and supplier-payment summary; cash reconciliation with opening cash, expenses/adjustments (mandatory notes), counted cash and variance. A day can be closed once and the record is kept. |
+| CSV exports | 12 administrator-only exports, full datasets with date and list filters, formula-injection protection. |
+| Backup and restore | `pg_dump`/`pg_restore` scripts with checksum, restore only into an empty database, and a restore comparison. |
 
-npm workspaces manage both packages. Vite proxies the API during development. The compiled Express server serves the built frontend and API from the same origin.
+## Technology and architecture
 
-## Run locally
+React, TypeScript, Vite and Tailwind CSS (`frontend/`); Express 5, TypeScript, Prisma 6.19.3, Zod and PDFKit (`backend/`); PostgreSQL; Vitest, Supertest and Playwright for tests. npm workspaces manage both packages.
 
-Install Node.js 22.13+ on the 22.x line or Node.js 24+, npm, and PostgreSQL. Local verification uses PostgreSQL 18.3. Use your own database credentials. For a disposable local PostgreSQL instance, one option is:
+One Node process serves the API (`/api`) and the built frontend from the **same origin**. Sessions are opaque tokens whose hashes are stored in PostgreSQL, sent in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `NODE_ENV=production`). Do not split the frontend and API across different domains: the cookie settings and the `X-Nutri5D-Request` header rule assume one origin.
 
-```sh
-docker run --name nutri5d-postgres -e POSTGRES_USER=nutri5d \
-  -e POSTGRES_PASSWORD=local_dev_password -e POSTGRES_DB=nutri5d \
-  -p 127.0.0.1:5432:5432 -v nutri5d-pgdata:/var/lib/postgresql postgres:18
-```
+Money is held as exact decimals in PostgreSQL and computed in integer paise. Every financial or stock change runs in a database transaction; operations that can be retried carry a request key so they cannot be applied twice. All business dates use **Asia/Kolkata**.
+
+## Prerequisites
+
+Node.js 22.13+ (22.x) or 24+, npm, and PostgreSQL (verified here on 16; the earlier author used 18). The `20261216020000_history_search` migration needs the `pg_trgm` extension to be available to the migration role. Backups need the PostgreSQL client tools (`pg_dump`, `pg_restore`, `psql`) of the **same major version as the server or newer**.
+
+## Install and run locally
 
 ```sh
 npm ci
-cp .env.example .env
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
+# edit .env: DATABASE_URL, SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD (12-128 characters)
+npm run db:generate           # generate the Prisma client
+npm run db:deploy             # apply all migrations (use db:migrate only when changing the schema)
+npm run db:seed               # create the first administrator and default settings
+npm run dev                   # http://localhost:5173 (API on 3001)
 ```
 
-Set the variables in the root `.env` before running the commands below. On PowerShell, use `Copy-Item .env.example .env`.
+A local PostgreSQL can be started with Docker: `docker run --name nutri5d-postgres -e POSTGRES_USER=nutri5d -e POSTGRES_PASSWORD=local_dev_password -e POSTGRES_DB=nutri5d -p 127.0.0.1:5432:5432 -v nutri5d-pgdata:/var/lib/postgresql postgres:16`.
 
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string, including a database and schema. URL-encode special characters in passwords. |
-| `PORT` | API port. Defaults to `3001`; Vite reads the same port for the proxy. |
-| `SEED_ADMIN_EMAIL` | Email for the initial administrator. |
-| `SEED_ADMIN_PASSWORD` | Private seed password, between 12 and 128 characters. Required for seeding. |
-| `SEED_STAFF_EMAIL` / `SEED_STAFF_PASSWORD` | Optional separate cashier account. Supply both values, with a 12–128 character password. |
-| `SEED_SAMPLE_DATA` | Set to `true` for demo products, categories, and a supplier. Defaults to `false`. |
+Production-style run: `npm run build` then `NODE_ENV=production npm start` (port 3001, or `PORT`).
+
+Rerunning the seed keeps existing passwords, settings and balances. It never resets a password: use `npm run reset-password -w backend` (below) for that.
+
+## Environment variables
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | PostgreSQL connection string with `?schema=public` (add `&sslmode=require` if your host needs it). URL-encode special characters in passwords. |
+| `NODE_ENV` | in production | `production` turns on `Secure` cookies and HSTS. |
+| `PORT` | no | Default 3001. Most hosts set it for you. |
+| `TRUST_PROXY_HOPS` | behind a proxy | Integer 0-3: the number of reverse proxies in front of the app. `0` ignores forwarded headers. See [Security](#security-considerations). |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | when seeding | First administrator. |
+| `SEED_STAFF_EMAIL`, `SEED_STAFF_PASSWORD` | optional | A first staff account (set both). |
+| `SEED_SAMPLE_DATA` | optional | `true` adds demo products; leave `false` for a real shop. |
+| `BACKUP_DIR` | optional | Where backups are written (default `./backups`). |
+| `RESTORE_DATABASE_URL` | restore only | A **new, empty** database to restore into. |
+| `TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` | tests only | Disposable databases and a test administrator. |
+
+Never commit `.env`, passwords or backups. `.gitignore` already excludes `.env`, `backups/` and `*.dump`.
+
+## Database, migrations and seeding
+
+Migrations live in `backend/prisma/migrations` and only ever **add** to the schema. The Day 4-5 migrations are `20261217000000_purchases`, `..._payment_reversal`, `..._invoice_cancellation`, `..._accounts_refund_payouts` and `..._daily_closing`. Some integrity rules (check constraints and a partial unique index on supplier bill numbers) exist only in the migration SQL, so always deploy with `npm run db:deploy`, never `prisma db push`. **Take a backup before every `db:deploy`.**
+
+Locked-out administrator (needs server access): `RESET_EMAIL=owner@example.com RESET_PASSWORD='a-new-12+char-password' npm run reset-password -w backend`. It also reactivates the account and signs it out everywhere.
+
+## Backup and restore
 
 ```sh
-npm run db:generate
-npm run db:deploy
-npm run db:seed
-npm run dev
+npm run db:backup                                   # writes backups/nutri5d-<time>.dump and a .sha256 file
+RESTORE_DATABASE_URL=postgresql://user:pw@host/new_empty_db npm run db:restore backups/nutri5d-<time>.dump
 ```
 
-Open **http://localhost:5173** and sign in with the configured administrator or cashier. Rerunning the seed preserves existing account passwords, business settings, and seeded product balances. Use `npm run db:migrate` to create or apply migrations during schema development. For existing committed migrations and fresh installs, use `npm run db:deploy`.
+`backup` records a custom-format dump (owner-only permissions), confirms it can be read, and writes a checksum. `restore` refuses a damaged file and refuses any database that already has tables, so live data can never be overwritten; it then prints the restored row counts and compares every table with `DATABASE_URL`. A backup is not trustworthy until it has been restored: do a restore test after setting up and at least every quarter. Store copies outside the hosting provider, encrypted. Full procedure: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-To run a built application locally, run `npm run build`, then `npm start`, and open **http://localhost:3001**. In a hosted environment, set `NODE_ENV=production` and use HTTPS for secure session cookies.
+## Tests
 
-## Database and inventory rules
-
-| Model | Purpose |
-| --- | --- |
-| User and Session | Admin/staff roles, scrypt password hashes, hashed opaque session tokens, and expiry |
-| Product | Unique normalized SKU, exact purchase price, selling price, MRP and GST, stock thresholds, supplier, expiry, timestamps, and archival |
-| Category and Supplier | Product classification and optional supplier links |
-| InventoryMovement | Product, operator, previous quantity, signed change, new quantity, reason, and time |
-| BusinessSettings | Business identity, currency, time zone, GST, rounding, and checkout permissions |
-| Customer | Unique normalized Indian mobile, name, optional email and address |
-| Invoice and InvoiceSequence | Collision-safe yearly invoice numbers, seller, customer and business snapshots, exact totals, and replay key |
-| InvoiceItem | Product name, SKU, unit cost, original catalog price, billed price, MRP, GST, discounts, and amounts captured at checkout |
-| Payment | Method, amount, reference, timestamp, and status for each payment line |
-
-- Admins manage inventory and billing settings. Staff can view inventory, run checkout, and open saved sales. Sessions last eight hours and logout revokes the stored session.
-- Stock uses whole units. Opening stock is recorded on creation when positive. Later adjustments lock the affected PostgreSQL row and commit both the new balance and the movement in one transaction. Product edits have no stock fields.
-- Low stock means positive stock at or below the minimum. Zero is grouped as out of stock. Summary counts and valuation cover active products. Valuation is current stock multiplied by the current purchase price, summed in PostgreSQL using decimals.
-- Archiving preserves SKU, balance, and movement history. Archived products are visible through the archived filter and excluded from active reports. Restoration, supplier management, and batch/lot accounting remain outside this release. A product has one optional expiry date.
-- Day 2 adds the migration `20261216010000_billing`. Run `npm run db:deploy` to upgrade a Day 1 database in place. Existing products, quantities, accounts, and stock movements are preserved.
-
-## Billing workflow
-
-1. Open **New Billing** and find the customer by mobile number. Select the saved profile or enter a name and contact details to create the customer at checkout. Indian mobile numbers are normalized to `+91` and a 10-digit local number. A guest bill is available when enabled in **Settings**.
-2. Search by name or SKU, optionally filter by category, and add items. The cart starts at the current selling price and enforces stock limits. Staff can apply discounts when enabled. An administrator can override the selling price only when explicitly enabled.
-3. Review discounts, tax and the final total. Record one or more received payments by cash, card, UPI, bank transfer, or other method. A reference is optional. Nutri5D records payment method and amount. Funds are collected or verified outside the application.
-4. Select **Complete sale**. PostgreSQL stores the invoice, payment rows and stock movements in a single transaction. Open the invoice from **Sales History** or from its linked stock movement. **Download PDF** generates an A4 document from the saved invoice. **Print** opens the browser print dialog.
-5. If the checkout response is interrupted, use **Retry checkout** in the same tab. The pending request is retained in browser session storage until a confirmed result. The backend uses its unique request key to return the same completed invoice without applying another payment or stock deduction.
-
-Checkout locks product rows in a consistent order, calculates totals from current selling prices and GST, checks the expected total and payment sum, and allocates the invoice number in PostgreSQL. The sequence uses the year in the business time zone. Invoices retain the original product, price, cost, customer and business snapshots if the catalog or profile changes later.
-
-### Taxes, discounts, and payments
-
-- GST defaults to off. An administrator chooses the default treatment and inclusive or exclusive pricing under **Settings**. With GST enabled, cashiers choose CGST + SGST or IGST for the sale. Each product's configured GST rate is used.
-- Multiply unit price by whole-unit quantity, apply each item discount, then allocate the cart discount proportionally to the remaining line values. Both discount levels support percentage and fixed amounts. The allocation distributes every paisa before calculating tax.
-- The shared calculation uses integer paise, and PostgreSQL stores money in exact numeric columns. Tax is rounded half up per line. In split GST, an odd paisa goes to CGST so both components sum to the calculated tax. Optional whole-rupee rounding is shown separately. A zero-payable invoice uses zero payment rows.
-- A sale is finalized only when payment rows sum to the grand total and every recorded amount is positive. Day 2 handles fully paid sales. Returns and outstanding balances are outside this release.
-
-## Customers and invoices
-
-- **Customers** searches by partial name or mobile on the server. Sort by name, total spending, purchase count, or last purchase. Profiles show live invoice aggregates, paginated purchase history, and call and copy actions. Administrators can confirm profile edits. Staff can read profiles and their purchase history.
-- **Invoices** and **Sales History** share one list and detail workflow. Search the saved invoice number, customer name, or mobile. Date bounds include both selected days in the business time zone. Payment method matches any payment in a split. Dates, payment status, payment method, and search can be combined.
-- The details page and PDF read invoice snapshots. Editing a current customer profile or inventory product leaves the saved invoice values intact. The PDF uses embedded Noto Latin and Devanagari fonts, selectable text, repeated item headers, and page numbering. Additional writing systems require font coverage.
-- Migration `20261216020000_history_search` adds search and sort indexes without changing existing records. PostgreSQL must make the `pg_trgm` extension available to the migration role. If the deployment provider manages extensions separately, enable `pg_trgm` in the Nutri5D database before running `npm run db:deploy`.
-
-## REST API
-
-All endpoints are under `/api`. Inventory and sales reads, customer lookup, and checkout require sign-in. Inventory and billing settings writes require an admin session. Requests that change state require `X-Nutri5D-Request: 1`. JSON bodies use `Content-Type: application/json`; money and GST use decimal strings. Errors use `{ "error": { "code": "...", "message": "...", "fields": {} } }`, where `fields` is present for field-level validation errors.
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| GET | `/health` | PostgreSQL connectivity |
-| POST / GET / POST | `/auth/login`, `/auth/me`, `/auth/logout` | Establish, inspect, and revoke a session |
-| GET / POST | `/products` | List/search inventory or create a product |
-| GET / PUT | `/products/:id` | View or edit a product |
-| POST | `/products/:id/archive` | Archive a product |
-| POST | `/products/:id/adjustments` | Apply a signed stock change with a reason |
-| GET | `/products/:id/movements` | View paginated stock history |
-| GET / POST | `/categories` | List or create categories |
-| PUT / DELETE | `/categories/:id` | Rename or delete an unused category |
-| GET | `/suppliers` | Read suppliers for the product form |
-| GET | `/inventory/summary` | Active inventory metrics and recent products |
-| GET / PUT | `/billing/settings` | Read or update business and checkout policy |
-| POST | `/billing/customers/lookup` | Look up an existing profile with a mobile number |
-| POST | `/billing/checkout` | Complete one paid sale or replay a previously completed request |
-| GET | `/customers` | Paginated directory with search, sorting, and spending totals |
-| GET / PUT | `/customers/:id` | Read profile statistics or confirm an admin profile edit |
-| GET | `/customers/:id/invoices` | Paginated purchase history |
-| GET | `/sales`, `/sales/:id` | Search and filter completed invoices or read saved details |
-| GET | `/sales/:id/pdf` | Download the authenticated A4 invoice PDF |
-
-Product list parameters are `search` (name or SKU), `categoryId`, `status` (`all`, `in-stock`, `low-stock`, `out-of-stock`, or `archived`), `sort` (`name`, `newest`, `price-asc`, `price-desc`, `quantity-asc`, or `quantity-desc`), `page`, and `limit`. Updates send the editable product fields via PUT. The API prevents stock mutations through PUT. Checkout requires a UUID v4 `requestKey`, customer selection or profile, line quantities and discounts, tax treatment, an expected total, and payments. It returns `201` for a new sale and `200` for a matching replay. It rejects reusing a committed key for a different sale with `409`.
-
-## Verification commands
-
-Create two disposable PostgreSQL databases, such as `nutri5d_tests` and `nutri5d_e2e`, and export their connection strings as `TEST_DATABASE_URL` and `E2E_DATABASE_URL`. Export `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` for a dedicated test administrator. In PowerShell, set shell variables with `$env:VARIABLE = 'value'` and set `$env:DATABASE_URL` before invoking each migration or seed command.
+Create disposable databases whose names end in `_tests` and `_e2e` and export `TEST_DATABASE_URL`, `E2E_DATABASE_URL`, `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD`.
 
 ```sh
 npm run db:generate
 DATABASE_URL="$TEST_DATABASE_URL" npm run db:deploy
-npm test
-
+npm test                       # backend (runs one file at a time) + frontend unit tests
 DATABASE_URL="$E2E_DATABASE_URL" npm run db:deploy
-DATABASE_URL="$E2E_DATABASE_URL" SEED_ADMIN_EMAIL="$E2E_ADMIN_EMAIL" \
-  SEED_ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" SEED_SAMPLE_DATA=false npm run db:seed
-npm run build
-npx playwright install chromium
-npm run test:e2e
+DATABASE_URL="$E2E_DATABASE_URL" SEED_ADMIN_EMAIL="$E2E_ADMIN_EMAIL" SEED_ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" npm run db:seed
+npm run build && npx playwright install chromium && npm run test:e2e
 ```
 
-The backend integration suite checks an empty catalog in the `_test` or `_tests` database and removes test catalog, customer, and sales records. `npm test` also runs the frontend cart tests. The Playwright suite uses an `_e2e` database and leaves test products and completed invoices for inspection. To use an existing Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. The E2E runner serves the built app on port 4173.
+The tests refuse to run against a database that is not named like a test database, and they delete the data in it.
+
+## Security considerations
+
+- No public registration; roles are enforced by the API on every route (hiding buttons is only cosmetic). Staff cannot read supplier, purchase, cash, export or account data.
+- Passwords are hashed with scrypt; sessions are server-side and revocable; disabling an account or changing a password ends all its sessions. Passwords must be 12-128 characters.
+- State-changing requests need the `X-Nutri5D-Request` header (CSRF defence with `SameSite=Strict`). Helmet sets security headers; HSTS is on in production.
+- Login throttling: 10 failed attempts per account **per network address**, plus 100 per address. Set `TRUST_PROXY_HOPS` to the real number of proxies. Too low, and everyone behind the proxy shares one address; too high, and a client can forge its address. **Limitation:** an attacker using many different addresses is not limited per account, so the 12-character minimum matters; consider hosting-level protection.
+- Errors log only the error type, never passwords, tokens or customer data.
+- Backups and CSV exports contain customer and business data: keep them private and encrypted. A restored backup also restores login sessions; reset passwords if a backup was exposed.
+
+## Verification status
+
+Results of the final run (sandbox with PostgreSQL 16 tools):
+
+| Check | Result |
+| --- | --- |
+| Backend tests | 68 of 68 passed |
+| Frontend unit tests | 3 of 3 passed |
+| Browser (Playwright) tests | 13 of 13 passed, including CSV downloads |
+| Production build | passed (backend and frontend) |
+| Production-mode start, health, headers, cookies | checked by hand with curl |
+| Upgrade of an original-schema database with data | all 12 original tables identical in rows and contents after the five new migrations |
+| Backup and restore into a separate database | all 21 tables matched; reuse of a non-empty target and a damaged file were refused |
+
+**Not verified, and why it matters:**
+
+1. **The native Prisma engine was not available** in the sandbox (its download host was blocked). The backend and browser tests ran through Prisma's WebAssembly client with a PostgreSQL driver, and migrations were applied with `psql`. `npm run db:generate`, `npm run db:deploy` and a schema drift check have **not** been run here. Run the commands in [Tests](#tests) on your machine and fix anything that appears before go-live.
+2. **No live deployment, domain or HTTPS** was tested, and the right `TRUST_PROXY_HOPS` value for your host is unconfirmed.
+3. **No restore from your own hosting provider's backup**, and no independent backup storage, has been tested.
+4. Windows/macOS use of the backup script, and the owner's real workflow (a trial period with real bills), have not been tested.
+
+The earlier duplicate-SKU test failure was a test-environment artifact: the substitute engine reports the violated field in a different place, so the error mapper fell back to a wrong default. The mapper now reads both shapes and has a direct test.
+
+## Known limitations
+
+- No partial returns, customer credit or outstanding customer balances; cancellation is whole-invoice and cannot be undone. A wrong refund payout or closing record cannot be edited.
+- GST: only the configured billing scenarios (inclusive/exclusive, CGST+SGST or IGST chosen by the cashier) are supported. There is no HSN code, place-of-supply, buyer GSTIN, e-invoicing or GST filing; invoice numbers restart each calendar year, not each financial year; an odd paisa goes to CGST. Have an accountant confirm the invoice format for your shop.
+- Cash reconciliation counts refunds only when paid out, and a supplier-payment reversal counts on the day it is recorded. Dates can be closed out of order.
+- Single shop, single time zone, online only; no batch/lot tracking, one expiry date per product; the Payments menu item is an information page.
+- Excel can drop leading zeros from barcodes and SKUs in CSV files.
+- Backups are manual unless you schedule them.
+
+## Guides
+
+- [Shopkeeper guide](docs/USER_GUIDE.md)
+- [Deployment and backup guide](docs/DEPLOYMENT.md)

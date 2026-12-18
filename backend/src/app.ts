@@ -3,15 +3,24 @@ import { join } from 'node:path'
 import express from 'express'
 import helmet from 'helmet'
 import { auth, requireUser } from './auth.js'
+import { cancellation } from './cancellation.js'
+import { users } from './users.js'
+import { daily } from './daily.js'
+import { exportsRouter } from './exports.js'
 import { billing } from './billing.js'
 import { db } from './db.js'
 import { ApiError, handleError } from './errors.js'
 import { history } from './history.js'
 import { inventory } from './inventory.js'
+import { purchasing } from './purchasing.js'
 
 export function createApp(frontendPath?: string) {
   const app = express()
   app.disable('x-powered-by')
+  // Number of reverse proxies in front of the app. Zero ignores forwarded headers.
+  const hops = Number(process.env.TRUST_PROXY_HOPS ?? 0)
+  if (!Number.isInteger(hops) || hops < 0 || hops > 3) throw new Error('TRUST_PROXY_HOPS must be an integer from 0 to 3.')
+  app.set('trust proxy', hops)
   const isProduction = process.env.NODE_ENV === 'production'
   app.use(helmet({
     strictTransportSecurity: isProduction ? undefined : false,
@@ -31,7 +40,7 @@ export function createApp(frontendPath?: string) {
     res.json({ status: 'ok' })
   })
   app.use('/api/auth', auth)
-  app.use('/api', requireUser, inventory, billing, history)
+  app.use('/api', requireUser, inventory, billing, history, purchasing, cancellation, users, daily, exportsRouter)
   app.use('/api', () => { throw new ApiError(404, 'NOT_FOUND', 'This API route does not exist.') })
 
   if (frontendPath) {

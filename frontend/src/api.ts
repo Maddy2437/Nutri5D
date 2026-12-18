@@ -38,7 +38,7 @@ export interface Product {
 
 export interface Movement {
   id: string
-  type: 'INITIAL' | 'ADJUSTMENT' | 'SALE'
+  type: 'INITIAL' | 'ADJUSTMENT' | 'SALE' | 'PURCHASE' | 'PURCHASE_VOID' | 'SALE_CANCEL'
   invoiceItem: { invoice: { id: string; number: string } } | null
   previousQuantity: number
   quantityChange: number

@@ -1,3 +1,4 @@
+import { ExportLink } from './export-link'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Archive, ChevronRight, ListTree, Package, Plus, Search, SlidersHorizontal } from 'lucide-react'
@@ -58,6 +59,7 @@ export function Inventory({ canManage }: { canManage: boolean }) {
       <header className="page-heading">
         <div><h1>Inventory</h1><p>Manage products, stock levels, and purchase costs.</p></div>
         <div className="page-actions">
+          <ExportLink name="products" label="Export CSV" filters={Object.fromEntries(criteria)} />
           <Link className="button secondary" to="/inventory/categories"><ListTree size={17} />Categories</Link>
           {canManage && <button className="button primary" type="button" onClick={() => setDialog('add')}><Plus size={18} />Add product</button>}
         </div>

@@ -8,6 +8,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Prisma reports the violated unique fields as meta.target (native engine) or inside driverAdapterError (adapter engine). */
+export function uniqueFields(meta: unknown): string[] {
+  const { target, driverAdapterError } = (meta ?? {}) as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown; index?: unknown } } } }
+  const constraint = driverAdapterError?.cause?.constraint
+  return [target, constraint?.fields, constraint?.index].flatMap(value => Array.isArray(value) ? value : value ? [value] : []).map(String)
+}
+
 export const handleError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) {
     next(error)
@@ -31,12 +38,13 @@ export const handleError: ErrorRequestHandler = (error, _req, res, next) => {
   }
 
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    const target = Array.isArray(error.meta?.target) ? error.meta.target : []
     if (error.code === 'P2002') {
-      const [code, message] = target.includes('sku')
+      const fields = uniqueFields(error.meta).join(' ').toLowerCase()
+      const [code, message] = fields.includes('sku')
         ? ['DUPLICATE_SKU', 'A product already uses this SKU.']
-        : target.includes('phone') ? ['DUPLICATE_PHONE', 'A customer already uses this mobile number.']
-          : ['DUPLICATE_CATEGORY', 'A category already uses this name.']
+        : fields.includes('phone') ? ['DUPLICATE_PHONE', 'A customer already uses this mobile number.']
+          : fields.includes('name') ? ['DUPLICATE_CATEGORY', 'A category already uses this name.']
+            : ['DUPLICATE_RECORD', 'This record already exists.']
       res.status(409).json({ error: { code, message } })
       return
     }

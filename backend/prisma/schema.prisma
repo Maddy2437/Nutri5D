@@ -16,9 +16,21 @@ enum MovementType {
   INITIAL
   ADJUSTMENT
   SALE
+  PURCHASE
+  PURCHASE_VOID
+  SALE_CANCEL
 }
 
 model User {
+  cashEntries CashEntry[]
+  closings DailyClosing[]
+  isActive Boolean @default(true)
+  disbursements RefundDisbursement[]
+  cancellations InvoiceCancellation[]
+  purchases Purchase[] @relation("created")
+  voided Purchase[] @relation("voided")
+  supplierPayments SupplierPayment[]
+  paymentReversals PaymentReversal[]
   id           String              @id @default(cuid())
   email        String              @unique
   name         String
@@ -52,6 +64,9 @@ model Category {
 }
 
 model Supplier {
+  gstin String?
+  archivedAt DateTime?
+  purchases Purchase[]
   id        String    @id @default(cuid())
   name      String
   email     String?
@@ -65,6 +80,7 @@ model Supplier {
 }
 
 model Product {
+  purchaseItems PurchaseItem[]
   id            String              @id @default(cuid())
   name          String
   sku           String              @unique
@@ -98,6 +114,10 @@ model Product {
 }
 
 model InventoryMovement {
+  cancelledInvoiceId String?
+  cancellation InvoiceCancellation? @relation(fields: [cancelledInvoiceId], references: [invoiceId])
+  purchaseId String?
+  purchase Purchase? @relation(fields: [purchaseId], references: [id])
   id               String       @id @default(cuid())
   productId        String
   product          Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -178,6 +198,7 @@ model InvoiceSequence {
 }
 
 model Invoice {
+  cancellation InvoiceCancellation?
   id               String        @id @default(cuid())
   number           String        @unique
   requestKey       String        @unique @db.Uuid
@@ -252,6 +273,7 @@ model InvoiceItem {
 }
 
 model Payment {
+  refund Refund?
   id        String        @id @default(cuid())
   invoiceId String
   invoice   Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
@@ -264,4 +286,124 @@ model Payment {
 
   @@unique([invoiceId, position])
   @@index([method, invoiceId])
+}
+
+model Purchase {
+  id String @id @default(cuid())
+  supplierId String
+  supplier Supplier @relation(fields: [supplierId], references: [id])
+  reference String
+  date DateTime @db.Date
+  requestKey String @unique @db.Uuid
+  requestHash String @db.Char(64)
+  subtotal Decimal @db.Decimal(26, 2)
+  discount Decimal @db.Decimal(26, 2)
+  tax Decimal @db.Decimal(26, 2)
+  total Decimal @db.Decimal(26, 2)
+  paid Decimal @default(0) @db.Decimal(26, 2)
+  createdById String
+  createdBy User @relation("created", fields: [createdById], references: [id])
+  createdAt DateTime @default(now())
+  voidedAt DateTime?
+  voidedById String?
+  voidedBy User? @relation("voided", fields: [voidedById], references: [id])
+  voidReason String?
+  items PurchaseItem[]
+  payments SupplierPayment[]
+  movements InventoryMovement[]
+}
+
+model PurchaseItem {
+  id String @id @default(cuid())
+  purchaseId String
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  productId String
+  product Product @relation(fields: [productId], references: [id])
+  productName String
+  quantity Int
+  unitCost Decimal @db.Decimal(12, 2)
+  discount Decimal @db.Decimal(26, 2)
+  tax Decimal @db.Decimal(26, 2)
+  lineTotal Decimal @db.Decimal(26, 2)
+  previousCost Decimal @db.Decimal(12, 2)
+  newCost Decimal @db.Decimal(12, 2)
+  @@unique([purchaseId, productId])
+}
+
+model SupplierPayment {
+  reversal PaymentReversal?
+  id String @id @default(cuid())
+  purchaseId String
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  requestKey String @unique @db.Uuid
+  method PaymentMethod
+  amount Decimal @db.Decimal(26, 2)
+  reference String?
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model PaymentReversal {
+  paymentId String @id
+  payment SupplierPayment @relation(fields: [paymentId], references: [id])
+  reason String
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model InvoiceCancellation {
+  invoiceId String @id
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+  reason String
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+  refunds Refund[]
+  movements InventoryMovement[]
+}
+
+model Refund {
+  disbursement RefundDisbursement?
+  paymentId String @id
+  payment Payment @relation(fields: [paymentId], references: [id])
+  invoiceId String
+  cancellation InvoiceCancellation @relation(fields: [invoiceId], references: [invoiceId])
+  method PaymentMethod
+  amount Decimal @db.Decimal(26, 2)
+}
+
+model RefundDisbursement {
+  paymentId String @id
+  refund Refund @relation(fields: [paymentId], references: [paymentId])
+  reference String?
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  paidAt DateTime @default(now())
+}
+
+model CashEntry {
+  id String @id @default(cuid())
+  requestKey String @unique @db.Uuid
+  date DateTime @db.Date
+  kind String
+  amount Decimal @db.Decimal(26, 2)
+  note String
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model DailyClosing {
+  date DateTime @id @db.Date
+  openingCash Decimal @db.Decimal(26, 2)
+  expectedCash Decimal @db.Decimal(26, 2)
+  countedCash Decimal @db.Decimal(26, 2)
+  variance Decimal @db.Decimal(26, 2)
+  note String?
+  summary Json
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
 }

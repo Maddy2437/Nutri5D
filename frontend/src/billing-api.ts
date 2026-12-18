@@ -35,6 +35,7 @@ interface RecordedPayment {
 }
 
 export interface Sale {
+  cancellation: { reason: string; createdAt: string; refunds: { paymentId: string; method: keyof typeof paymentLabels; amount: string; disbursement: { paidAt: string; reference: string | null } | null }[] } | null
   id: string
   number: string
   customerName: string | null

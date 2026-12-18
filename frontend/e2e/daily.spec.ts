@@ -1,0 +1,26 @@
+import { expect, test } from '@playwright/test'
+
+test('admin records an expense and closes a day with a difference', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Email').fill(process.env.E2E_ADMIN_EMAIL!)
+  await page.getByLabel('Password').fill(process.env.E2E_ADMIN_PASSWORD!)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await page.goto('/reports')
+  // A random past date, because a date can be closed only once.
+  const date = new Date(Date.UTC(1950, 0, 1) + Math.floor(Math.random() * 15_000) * 86_400_000).toISOString().slice(0, 10)
+  await page.getByLabel('Business date').fill(date)
+  const entry = page.getByRole('form', { name: 'Add cash entry' })
+  await entry.getByLabel('Amount').fill('40')
+  await entry.getByLabel('Note').fill('Courier')
+  await entry.getByRole('button').click()
+  await expect(page.getByRole('region', { name: 'Cash expenses and adjustments' })).toContainText('Courier')
+  const close = page.getByRole('form', { name: 'Close the day' })
+  await close.getByLabel('Opening cash').fill('100')
+  await close.getByLabel('Counted cash').fill('55')
+  await expect(close).toContainText('−₹5.00')
+  await close.getByRole('checkbox').check()
+  await close.getByRole('button', { name: 'Save closing' }).click()
+  await expect(page.getByRole('region', { name: 'Saved closing' })).toContainText('−₹5.00')
+  await expect(close).toBeHidden()
+})

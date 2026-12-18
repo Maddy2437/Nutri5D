@@ -97,7 +97,7 @@ export function renderInvoicePdf(invoice: SavedInvoice): Promise<Buffer> {
     let invoiceEnd = text('INVOICE', 326, y, 220, 12, 'Bold')
     invoiceEnd = text(invoice.number, 326, invoiceEnd + 3, 220, 12, 'Bold')
     invoiceEnd = text(date, 326, invoiceEnd + 2, 220)
-    invoiceEnd = text(`${statusNames[invoice.paymentStatus]}  |  ${invoice.currency}`, 326, invoiceEnd + 2, 220)
+    invoiceEnd = text(`${invoice.cancellation ? 'CANCELLED' : statusNames[invoice.paymentStatus]}  |  ${invoice.currency}`, 326, invoiceEnd + 2, 220)
     y = businessEnd + 3
     for (const field of [invoice.businessAddress, invoice.businessPhone, invoice.businessGstin && `GSTIN ${invoice.businessGstin}`]) {
       if (field) y = text(field, left, y, 245)

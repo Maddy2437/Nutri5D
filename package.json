@@ -2,8 +2,13 @@
   "name": "nutri5d",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": "^22.13.0 || >=24.0.0" },
-  "workspaces": ["backend", "frontend"],
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
     "dev": "concurrently -k -n api,web \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w backend && npm run build -w frontend",
@@ -13,7 +18,9 @@
     "db:deploy": "npm run db:deploy -w backend",
     "db:seed": "npm run db:seed -w backend",
     "test": "npm run test -w backend && npm run test -w frontend",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "db:backup": "node --env-file-if-exists=.env scripts/database.mjs backup",
+    "db:restore": "node --env-file-if-exists=.env scripts/database.mjs restore"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1",

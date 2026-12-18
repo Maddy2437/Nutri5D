@@ -1,10 +1,11 @@
+import { ExportLink } from './export-link'
 import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Download, Plus, Printer } from 'lucide-react'
 import { paymentMethods } from '../../backend/src/billing-schema'
 import { decimal, paise } from '../../backend/src/billing-calculation'
-import { dateLabel, money, units, useResource, type Page } from './api'
-import { paymentLabels, paymentStatusLabels, taxLabels, type Invoice, type Sale } from './billing-api'
+import { api, dateLabel, money, units, useResource, type Page } from './api'
+import { errorMessage, paymentLabels, paymentStatusLabels, taxLabels, type Invoice, type Sale } from './billing-api'
 import { EmptyState, ErrorMessage, Loading, Pagination } from './ui'
 
 const defaultFilters = { search: '', start: '', end: '', method: '', status: '', sort: 'newest' }
@@ -20,8 +21,8 @@ export function SalesHistory({ invoices = false }: { invoices?: boolean }) {
   const update = (key: keyof typeof draft, value: string) => setDraft(previous => ({ ...previous, [key]: value }))
 
   return <div className="page-content">
-    <header className="page-heading"><div><h1>{invoices ? 'Invoices' : 'Sales History'}</h1><p>Completed sales and recorded payments.</p></div>
-      <Link className="button primary" to="/billing"><Plus size={17} />New bill</Link>
+    <header className="page-heading"><div><h1>{invoices ? 'Invoices' : 'Sales History'}</h1><p>Sales, payments and cancellations.</p></div>
+      <span className="page-actions"><ExportLink name="sales" label="Export CSV" filters={filters} /><Link className="button primary" to="/billing"><Plus size={17} />New bill</Link></span>
     </header>
     <section className="panel" aria-label="Completed sales">
       <form className="panel-body history-filters" onSubmit={event => {
@@ -68,13 +69,13 @@ export function SaleTable({ sales, showCustomer = true }: { sales: Sale[]; showC
             <td>{dateLabel(sale.createdAt, true, sale.businessTimeZone)}</td>
             <td className="numeric emphasized">{money(sale.grandTotal)}</td>
             <td>{[...new Set(sale.payments.map(payment => paymentLabels[payment.method]))].join(', ') || 'No payment due'}</td>
-            <td>{paymentStatusLabels[sale.paymentStatus]}</td>
+            <td>{sale.cancellation ? 'Cancelled' : paymentStatusLabels[sale.paymentStatus]}</td>
           </tr>)}</tbody>
         </table></div>
   )
 }
 
-export function InvoiceView() {
+export function InvoiceView({ canManage }: { canManage: boolean }) {
   const { invoiceId } = useParams()
   const { state } = useLocation()
   const [revision, setRevision] = useState(0)
@@ -95,6 +96,10 @@ export function InvoiceView() {
     {error && <><ErrorMessage>{error}</ErrorMessage><button type="button" className="button secondary" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
     {!data && !error && <Loading />}
     {data && <InvoiceDocument invoice={data} />}
+    {data && canManage && data.cancellation?.refunds.filter(refund => !refund.disbursement).map(refund =>
+      <RefundPayout key={refund.paymentId} path={`/sales/${data.id}/refunds/${refund.paymentId}/paid`}
+        label={`${paymentLabels[refund.method]} ${money(refund.amount)}`} onDone={() => setRevision(value => value + 1)} />)}
+    {data && canManage && !data.cancellation && <CancelSale id={data.id} onDone={() => setRevision(value => value + 1)} />}
   </div>
 }
 
@@ -117,8 +122,14 @@ function InvoiceDocument({ invoice }: { invoice: Invoice }) {
         {invoice.businessGstin && <p>GSTIN {invoice.businessGstin}</p>}
       </div>
       <div><h1>{invoice.number}</h1><p>{dateLabel(invoice.createdAt, true, invoice.businessTimeZone)}</p>
-        <strong className="invoice-status">{paymentStatusLabels[invoice.paymentStatus]}</strong></div>
+        <strong className="invoice-status">{invoice.cancellation ? 'CANCELLED' : paymentStatusLabels[invoice.paymentStatus]}</strong></div>
     </header>
+    {invoice.cancellation && <section aria-label="Cancellation">
+      <p><strong>Cancelled {dateLabel(invoice.cancellation.createdAt, true, invoice.businessTimeZone)}:</strong> {invoice.cancellation.reason}</p>
+      <ul>{invoice.cancellation.refunds.map(refund => <li key={refund.paymentId}>{paymentLabels[refund.method]} {money(refund.amount)}: {refund.disbursement
+        ? `paid out ${dateLabel(refund.disbursement.paidAt, true, invoice.businessTimeZone)}`
+        : <strong>owed to customer</strong>}</li>)}</ul>
+    </section>}
     <section className="invoice-customer" aria-label="Billing details">
       <div><h2>Bill to</h2><strong>{invoice.customerName ?? 'Guest'}</strong>
         {invoice.customerPhone && <p>{invoice.customerPhone}</p>}
@@ -150,4 +161,39 @@ function InvoiceDocument({ invoice }: { invoice: Invoice }) {
       </div>)}</dl>
     </div>
   </article>
+}
+
+function CancelSale({ id, onDone }: { id: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <form className="panel pos-section form-stack screen-only" aria-label="Cancel invoice" onSubmit={async event => {
+    event.preventDefault()
+    const reason = String(new FormData(event.currentTarget).get('reason'))
+    setBusy(true); setError('')
+    try { await api(`/sales/${id}/cancel`, { method: 'POST', body: { reason } }); onDone() }
+    catch (error) { setError(errorMessage(error, 'Could not confirm the cancellation. Reload to check before retrying.')) }
+    finally { setBusy(false) }
+  }}>
+    <h2>Cancel invoice</h2>
+    <p className="muted">Cancels the whole bill and returns all items to stock. Refunds stay marked as owed until you record the payout.</p>
+    <ErrorMessage>{error}</ErrorMessage>
+    <label className="field">Cancellation reason<input name="reason" required maxLength={400} /></label>
+    <label><input type="checkbox" required /> The goods have been returned</label>
+    <button className="button secondary" disabled={busy}>{busy ? 'Cancelling…' : 'Cancel invoice'}</button>
+  </form>
+}
+
+function RefundPayout({ path, label, onDone }: { path: string; label: string; onDone: () => void }) {
+  const [error, setError] = useState('')
+  return <form className="panel pos-section form-stack screen-only" onSubmit={async event => {
+    event.preventDefault()
+    const reference = String(new FormData(event.currentTarget).get('reference')) || null
+    try { await api(path, { method: 'POST', body: { reference } }); onDone() }
+    catch (error) { setError(errorMessage(error, 'Could not record the payout.')) }
+  }}>
+    <ErrorMessage>{error}</ErrorMessage>
+    <label className="field">Payout reference (optional)<input name="reference" maxLength={120} /></label>
+    <label><input type="checkbox" required /> I have given back {label}</label>
+    <button className="button secondary">Record {label} payout</button>
+  </form>
 }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { Router, type Request, type RequestHandler } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { db } from './db.js'
 import { ApiError } from './errors.js'
@@ -19,7 +19,7 @@ function tokenHash(request: Request) {
 export const requireUser: RequestHandler = async (req, res, next) => {
   const hash = tokenHash(req)
   const session = hash && await db.session.findFirst({
-    where: { tokenHash: hash, expiresAt: { gt: new Date() } },
+    where: { tokenHash: hash, expiresAt: { gt: new Date() }, user: { isActive: true } },
     select: { user: { select: userSelect } },
   })
 
@@ -38,17 +38,23 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 })
 
-const limit = rateLimit({
+const throttle = {
   windowMs: 15 * 60 * 1000,
-  limit: 20,
-  standardHeaders: 'draft-8',
+  standardHeaders: 'draft-8' as const,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
   message: { error: { code: 'TOO_MANY_REQUESTS', message: 'Too many sign-in attempts. Try again in 15 minutes.' } },
-})
+}
+// Staff share the shop's address, so failures are counted per account there, with a wider cap per address.
+const limit = [
+  rateLimit({ ...throttle, limit: 100 }),
+  rateLimit({ ...throttle, limit: 10, identifier: 'account', requestPropertyName: 'accountLimit', keyGenerator: req =>
+    `${ipKeyGenerator(req.ip ?? '')}|${String(req.body?.email ?? '').trim().toLowerCase()}` }),
+]
 
 export const auth = Router()
-auth.post('/login', limit, async (req, res) => {
+auth.post('/login', limit)
+auth.post('/login', async (req, res) => {
   const { email, password } = loginSchema.parse(req.body)
   const user = await db.user.findUnique({ where: { email }, select: { ...userSelect, passwordHash: true } })
   const matches = await verifyPassword(password, user?.passwordHash ?? dummyPasswordHash)
@@ -57,18 +63,20 @@ auth.post('/login', limit, async (req, res) => {
   const now = new Date()
   const previousSession = tokenHash(req)
   const token = randomBytes(32).toString('base64url')
-  await db.$transaction([
-    db.session.deleteMany({
+  await db.$transaction(async tx => {
+    // Locking the user means a concurrent disable or password change cannot leave a live session behind.
+    const [current] = await tx.$queryRaw<{ passwordHash: string; isActive: boolean }[]>`
+      SELECT "passwordHash", "isActive" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`
+    if (!current?.isActive || current.passwordHash !== user.passwordHash) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'The email or password is incorrect.')
+    }
+    await tx.session.deleteMany({
       where: { OR: [{ expiresAt: { lte: now } }, ...(previousSession ? [{ tokenHash: previousSession }] : [])] },
-    }),
-    db.session.create({
-      data: {
-        tokenHash: createHash('sha256').update(token).digest('hex'),
-        userId: user.id,
-        expiresAt: new Date(now.getTime() + sessionLifetime),
-      },
-    }),
-  ])
+    })
+    await tx.session.create({
+      data: { tokenHash: createHash('sha256').update(token).digest('hex'), userId: user.id, expiresAt: new Date(now.getTime() + sessionLifetime) },
+    })
+  })
 
   const { passwordHash: _, ...profile } = user
   res.cookie(cookieName, token, { ...cookie, maxAge: sessionLifetime }).json({ user: profile })

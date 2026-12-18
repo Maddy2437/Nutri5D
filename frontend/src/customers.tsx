@@ -1,3 +1,4 @@
+import { ExportLink } from './export-link'
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Copy, Pencil, Phone } from 'lucide-react'
@@ -30,7 +31,7 @@ export function Customers() {
   const { data, error } = useResource<Page<CustomerRow>>(`/customers?${params}`, revision)
 
   return <div className="page-content">
-    <header className="page-heading"><div><h1>Customers</h1><p>Find customer profiles and their purchase history.</p></div></header>
+    <header className="page-heading"><div><h1>Customers</h1><p>Find customer profiles and their purchase history.</p></div><ExportLink name="customers" label="Export CSV" filters={{ search }} /></header>
     <section className="panel" aria-label="Customer directory">
       <form className="panel-body history-filters" onSubmit={event => {
         event.preventDefault(); setSearch(query.trim()); setPage(1)

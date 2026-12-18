@@ -13,7 +13,7 @@ const searchField = z.string().trim().max(120).optional()
 const snapshotRead = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } as const
 const literal = (value: string) => value.replace(/[\\%_]/g, '\\$&')
 
-function phoneSearch(search: string) {
+export function phoneSearch(search: string) {
   if (!/^\+?[\d ().-]+$/.test(search)) return ''
   return search.replace(/\D/g, '').replace(/^(?:0(?=[6-9]\d{9}$)|00(?=91[6-9]\d{9}$))/, '')
 }
@@ -43,6 +43,7 @@ history.get('/customers', async (req, res) => {
         COUNT(invoice."id") AS "purchaseCount", COALESCE(SUM(invoice."grandTotal"), 0) AS "totalSpent",
         MAX(invoice."createdAt") AS "lastPurchase"
       FROM "Customer" customer LEFT JOIN "Invoice" invoice ON invoice."customerId" = customer."id"
+        AND NOT EXISTS (SELECT 1 FROM "InvoiceCancellation" cancelled WHERE cancelled."invoiceId" = invoice."id")
       ${where}
       GROUP BY customer."id"
       ORDER BY ${order}, customer."id"
@@ -58,7 +59,7 @@ history.get('/customers/:id', async (req, res) => {
   const [customer, stats] = await db.$transaction([
     db.customer.findUniqueOrThrow({ where: { id }, select: { ...customerFields, createdAt: true } }),
     db.invoice.aggregate({
-      where: { customerId: id }, _count: true, _sum: { grandTotal: true },
+      where: { customerId: id, cancellation: { is: null } }, _count: true, _sum: { grandTotal: true },
       _avg: { grandTotal: true }, _min: { createdAt: true }, _max: { createdAt: true },
     }),
   ], snapshotRead)
@@ -97,7 +98,7 @@ history.get('/sales', async (req, res) => {
     sort: z.enum(['newest', 'oldest', 'amount-high', 'amount-low']).optional(),
   }).parse(req.query)
   if (start && end && start > end) throw new ApiError(400, 'INVALID_DATE_RANGE', 'The start date must be on or before the end date.')
-  const where: Prisma.InvoiceWhereInput = { paymentStatus: status, payments: method ? { some: { method } } : undefined }
+  const where: Prisma.InvoiceWhereInput = { paymentStatus: status, payments: method ? { some: { method } } : undefined, cancellation: status ? { is: null } : undefined }
   if (search) {
     const digits = phoneSearch(search)
     const contains = { contains: literal(search), mode: 'insensitive' as const }

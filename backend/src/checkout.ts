@@ -24,6 +24,7 @@ const paymentFields = { method: true, amount: true, reference: true, status: tru
 export const saleFields = {
   id: true, number: true, customerName: true, customerPhone: true, createdAt: true, currency: true,
   businessTimeZone: true, grandTotal: true, paymentStatus: true,
+  cancellation: { select: { reason: true, createdAt: true, refunds: { select: { paymentId: true, method: true, amount: true, disbursement: { select: { paidAt: true, reference: true } } } } } },
   payments: { select: paymentFields, orderBy: { position: 'asc' } },
 } satisfies Prisma.InvoiceSelect
 
@@ -68,6 +69,7 @@ type LockedProduct = {
   mrp: Prisma.Decimal
   gstRate: Prisma.Decimal
   currentStock: number
+  expiryDate: Date | null
   archivedAt: Date | null
 }
 
@@ -104,14 +106,19 @@ export async function checkout(input: Checkout, seller: { id: string; role: Role
     const customer = await resolveCustomer(tx, input.customer, settings.allowGuest)
     // All checkouts acquire product locks in the same database order.
     const locked = await tx.$queryRaw<LockedProduct[]>`
-      SELECT "id", "name", "sku", "purchasePrice", "sellingPrice", "mrp", "gstRate", "currentStock", "archivedAt"
+      SELECT "id", "name", "sku", "purchasePrice", "sellingPrice", "mrp", "gstRate", "currentStock", "expiryDate", "archivedAt"
       FROM "Product" WHERE "id" IN (${Prisma.join(items.map(item => item.productId))})
       ORDER BY "id" FOR UPDATE
     `
     const products = new Map(locked.map(product => [product.id, product]))
+    // Expiry dates are plain calendar dates; a product stays sellable through that day in the shop's timezone.
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
     const saleLines = items.map(item => {
       const product = products.get(item.productId)
       if (!product || product.archivedAt) throw new ApiError(409, 'PRODUCT_UNAVAILABLE', 'A product in the bill is unavailable.')
+      if (product.expiryDate && product.expiryDate.toISOString().slice(0, 10) < today) {
+        throw new ApiError(409, 'PRODUCT_EXPIRED', `${product.name} has expired and cannot be sold.`)
+      }
       if (item.quantity > product.currentStock) {
         throw new ApiError(409, 'INSUFFICIENT_STOCK', `Only ${product.currentStock} units of ${product.name} remain in stock.`)
       }
@@ -130,6 +137,16 @@ export async function checkout(input: Checkout, seller: { id: string; role: Role
       if (error instanceof CalculationError) throw new ApiError(400, 'INVALID_DISCOUNT', error.message)
       throw error
     }
+    // MRP includes all taxes, so compare it with what the customer actually pays.
+    let ceiling = 0n
+    saleLines.forEach(({ item, product }, index) => {
+      const maximum = paise(product.mrp.toFixed(2)) * BigInt(item.quantity)
+      ceiling += maximum
+      if (totals.lines[index].lineTotal > maximum) {
+        throw new ApiError(409, 'PRICE_ABOVE_MRP', `${product.name} would be billed above its MRP. An administrator must correct the price.`)
+      }
+    })
+    if (totals.grandTotal > ceiling) throw new ApiError(409, 'PRICE_ABOVE_MRP', 'Rounding would take this bill above MRP.')
     if (totals.grandTotal !== paise(input.expectedTotal)) {
       throw new ApiError(409, 'TOTAL_CHANGED', 'The bill total changed. Refresh the cart and review the amount before retrying.')
     }

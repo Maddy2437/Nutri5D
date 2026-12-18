@@ -202,10 +202,6 @@ inventory.delete('/categories/:id', requireAdmin, async (req, res) => {
   res.status(204).end()
 })
 
-inventory.get('/suppliers', async (_req, res) => {
-  res.json(await db.supplier.findMany({ orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true } }))
-})
-
 type SummaryRow = {
   totalProducts: bigint
   totalUnits: bigint

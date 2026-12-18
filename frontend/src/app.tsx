@@ -5,10 +5,13 @@ import {
   Package, ReceiptText, Settings, ShoppingBag, Users, type LucideIcon,
 } from 'lucide-react'
 import { ApiError, api, dateLabel, units, useResource, type Summary, type User } from './api'
+import { Daily } from './daily'
+import { Accounts } from './accounts'
 import { BillingSettingsPage } from './billing-settings'
 import { CustomerProfile, Customers } from './customers'
 import { Categories } from './categories'
 import { Pos } from './pos'
+import { Purchasing } from './purchasing'
 import { InvoiceView, SalesHistory } from './sales'
 import { Inventory } from './inventory'
 import { Dialog, EmptyState, ErrorMessage, Loading, Metrics, StockBadge } from './ui'
@@ -18,12 +21,12 @@ const modules: Module[] = [
   { title: 'Dashboard', path: '/', icon: LayoutDashboard },
   { title: 'New Billing', path: '/billing', icon: ReceiptText },
   { title: 'Inventory', path: '/inventory', icon: Boxes },
-  { title: 'Purchases', path: '/purchases', icon: ShoppingBag, caption: 'Supplier management and stock replenishment are planned for Day 4.' },
+  { title: 'Purchases', path: '/purchases', icon: ShoppingBag },
   { title: 'Sales History', path: '/sales', icon: History },
   { title: 'Invoices', path: '/invoices', icon: ReceiptText },
   { title: 'Customers', path: '/customers', icon: Users },
   { title: 'Payments', path: '/payments', icon: CreditCard, caption: 'Record payments during checkout. Open a completed invoice in Sales History to review its payments.' },
-  { title: 'Reports', path: '/reports', icon: BarChart3, caption: 'Sales and inventory reports are planned for Day 4.' },
+  { title: 'Reports', path: '/reports', icon: BarChart3 },
   { title: 'Settings', path: '/settings', icon: Settings },
 ]
 
@@ -149,13 +152,15 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <Route index element={<Dashboard />} />
           <Route path="/inventory/:productId?" element={<Inventory canManage={canManage} />} />
           <Route path="/inventory/categories" element={<Categories canManage={canManage} />} />
+          <Route path="/purchases/*" element={<Purchasing canManage={canManage} />} />
+          <Route path="/reports" element={<Daily canManage={canManage} />} />
           <Route path="/billing" element={<Pos key={user.id} user={user} />} />
           <Route path="/sales" element={<SalesHistory />} />
           <Route path="/invoices" element={<SalesHistory invoices />} />
           <Route path="/customers" element={<Customers />} />
           <Route path="/customers/:customerId" element={<CustomerProfile key={pathname} canManage={canManage} />} />
-          <Route path="/sales/:invoiceId" element={<InvoiceView />} />
-          <Route path="/settings" element={<BillingSettingsPage canManage={canManage} />} />
+          <Route path="/sales/:invoiceId" element={<InvoiceView canManage={canManage} />} />
+          <Route path="/settings" element={<><BillingSettingsPage canManage={canManage} /><Accounts me={user.id} canManage={canManage} /></>} />
           {modules.filter(module => module.caption).map(module => <Route key={module.path} path={module.path}
             element={<Placeholder title={module.title} caption={module.caption} />} />)}
           <Route path="*" element={<Placeholder title="Page not found" caption="Check the address or open a module from the navigation." />} />
